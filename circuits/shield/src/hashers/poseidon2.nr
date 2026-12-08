@@ -1,5 +1,5 @@
 //! Poseidon2 for everything, as in Aztec's protocol circuits.
-use crate::{DOM_SEP__MERKLE_HASH, DOM_SEP__NOTE_HASH, DOM_SEP__NOTE_NULLIFIER};
+use crate::{DOM_SEP__MERKLE_HASH, DOM_SEP__NOTE_HASH, DOM_SEP__NOTE_NULLIFIER, DOM_SEP__NOTE_OWNER};
 use poseidon::poseidon2::Poseidon2;
 
 // Same as `poseidon2_hash_with_separator` in Aztec's `types` crate.
@@ -7,8 +7,12 @@ pub fn poseidon2_hash_with_separator<let N: u32>(inputs: [Field; N], separator: 
     Poseidon2::hash([separator as Field].concat(inputs), N + 1)
 }
 
-pub fn note_hash(pubkey_x: Field, pubkey_y: Field, secret: Field) -> Field {
-    poseidon2_hash_with_separator([pubkey_x, pubkey_y, secret], DOM_SEP__NOTE_HASH)
+pub fn note_owner(priv_key: Field) -> Field {
+    poseidon2_hash_with_separator([priv_key], DOM_SEP__NOTE_OWNER)
+}
+
+pub fn note_hash(owner: Field, secret: Field) -> Field {
+    poseidon2_hash_with_separator([owner, secret], DOM_SEP__NOTE_HASH)
 }
 
 pub fn note_nullifier(note_commitment: Field, index: Field, priv_key: Field) -> Field {

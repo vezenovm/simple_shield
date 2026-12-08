@@ -13,7 +13,7 @@ const SECRET = toField("0x1929ea3ab8d9106a899386883d9428f8256cfedb3c4f6b66bf4aa4
 
 function writeProverToml(circuit: CircuitName) {
 	const hashes = hashFamily(circuit, api);
-	const [transfer] = generateTestTransfers(1, api, hashes.note, [SECRET]);
+	const [transfer] = generateTestTransfers(1, hashes.note, [SECRET]);
 	const tree = new MerkleTree(3, hashes.merkle);
 	tree.insert(transfer.note_commitment);
 
