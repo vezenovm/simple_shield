@@ -5,6 +5,7 @@ use crate::{
     bytes::{field_from_bytes_32_trunc, fields_to_be_bytes, separator_and_fields_to_be_bytes},
     DOM_SEP__NOTE_HASH,
     DOM_SEP__NOTE_NULLIFIER,
+    DOM_SEP__NOTE_OWNER,
 };
 use keccak256::keccak256;
 
@@ -16,8 +17,12 @@ pub fn keccak256_hash_with_separator<let N: u32>(inputs: [Field; N], separator: 
     keccak256_to_field(separator_and_fields_to_be_bytes(separator, inputs))
 }
 
-pub fn note_hash(pubkey_x: Field, pubkey_y: Field, secret: Field) -> Field {
-    keccak256_hash_with_separator([pubkey_x, pubkey_y, secret], DOM_SEP__NOTE_HASH)
+pub fn note_owner(priv_key: Field) -> Field {
+    keccak256_hash_with_separator([priv_key], DOM_SEP__NOTE_OWNER)
+}
+
+pub fn note_hash(owner: Field, secret: Field) -> Field {
+    keccak256_hash_with_separator([owner, secret], DOM_SEP__NOTE_HASH)
 }
 
 pub fn note_nullifier(note_commitment: Field, index: Field, priv_key: Field) -> Field {

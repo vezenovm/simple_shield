@@ -41,7 +41,7 @@ for (const circuitName of CIRCUITS) {
 			hashes = hashFamily(circuitName, bbSync);
 
 			tree = new MerkleTree(3, hashes.merkle);
-			transfers = generateTestTransfers(3, bbSync, hashes.note);
+			transfers = generateTestTransfers(3, hashes.note);
 			for (const transfer of transfers) tree.insert(transfer.note_commitment);
 		});
 
@@ -119,8 +119,21 @@ for (const circuitName of CIRCUITS) {
 			await expectExecutionFailure(inputs, "Field failed to decompose into specified 3 limbs");
 		});
 
+		// Someone who learns a note's secret still cannot spend it without its private key.
+		it("should not produce a witness for another private key", async () => {
+			const inputs = circuitInputs(transfers[0], 0, tree, recipient);
+			const otherKey = randomField();
+			inputs.priv_key = otherKey;
+			inputs.nullifierHash = hashes.note.nullifier(
+				hashes.note.noteCommitment(hashes.note.owner(otherKey), transfers[0].secret),
+				toField(0),
+				otherKey
+			);
+			await expectExecutionFailure(inputs, "note is not in the tree");
+		});
+
 		it("should not produce a witness for a note that is not in the tree", async () => {
-			const [outsider] = generateTestTransfers(1, bbSync, hashes.note);
+			const [outsider] = generateTestTransfers(1, hashes.note);
 			await expectExecutionFailure(
 				circuitInputs(outsider, 0, tree, recipient),
 				"note is not in the tree"
