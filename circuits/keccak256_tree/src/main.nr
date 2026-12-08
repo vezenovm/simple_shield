@@ -1,4 +1,4 @@
-use shield::hashers::keccak256::{merkle_hash, note_hash, note_nullifier};
+use shield::hashers::keccak256::{merkle_hash, note_hash, note_nullifier, note_owner};
 
 global TREE_DEPTH: u32 = 3;
 
@@ -23,6 +23,7 @@ fn main(
         note_hash_path,
         secret,
         nullifierHash,
+        note_owner,
         note_hash,
         note_nullifier,
         merkle_hash,

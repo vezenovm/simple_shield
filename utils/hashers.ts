@@ -3,17 +3,20 @@ import { BarretenbergSync } from "@aztec-foundation/bb.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToField, Field, fieldToBytes, toField } from "./fields.js";
 
-// Domain separators used by the circuits (circuits/shield/src/lib.nr), taken from Aztec's
-// protocol constants.
+// Domain separators used by the circuits (circuits/shield/src/lib.nr). The first three are
+// Aztec's protocol constants. DOM_SEP__NOTE_OWNER is this repository's own, derived the way Aztec
+// derives its separators (see test/hashers.test.ts).
 export const DOM_SEP__NOTE_HASH = 116501019n;
 export const DOM_SEP__NOTE_NULLIFIER = 50789342n;
 export const DOM_SEP__MERKLE_HASH = 2982624097n;
+export const DOM_SEP__NOTE_OWNER = 1993614983n;
 
 export type MerkleHasher = (left: Field, right: Field) => Field;
 
-/** How a circuit derives a note's commitment and nullifier. */
+/** How a circuit derives a note's owner, commitment and nullifier. */
 export interface NoteHasher {
-	noteCommitment(pubkeyX: Field, pubkeyY: Field, secret: Field): Field;
+	owner(privKey: Field): Field;
+	noteCommitment(owner: Field, secret: Field): Field;
 	nullifier(noteCommitment: Field, index: Field, privKey: Field): Field;
 }
 
@@ -59,11 +62,12 @@ export function poseidon2MerkleHasher(api: BarretenbergSync): MerkleHasher {
 		poseidon2HashWithSeparator(api, [left, right], DOM_SEP__MERKLE_HASH);
 }
 
-/** Matches `note_hash` and `note_nullifier` in circuits/shield/src/hashers/poseidon2.nr. */
+/** Matches `note_owner`, `note_hash` and `note_nullifier` in circuits/shield/src/hashers/poseidon2.nr. */
 export function poseidon2NoteHasher(api: BarretenbergSync): NoteHasher {
 	return {
-		noteCommitment: (pubkeyX, pubkeyY, secret) =>
-			poseidon2HashWithSeparator(api, [pubkeyX, pubkeyY, secret], DOM_SEP__NOTE_HASH),
+		owner: (privKey) => poseidon2HashWithSeparator(api, [privKey], DOM_SEP__NOTE_OWNER),
+		noteCommitment: (owner, secret) =>
+			poseidon2HashWithSeparator(api, [owner, secret], DOM_SEP__NOTE_HASH),
 		nullifier: (noteCommitment, index, privKey) =>
 			poseidon2HashWithSeparator(
 				api,
@@ -96,14 +100,15 @@ export function hashWithSeparator(hash: BytesHash, inputs: Field[], separator: b
 
 /**
  * Matches the sha256 and keccak256 families in circuits/shield/src/hashers: the merkle node hash
- * is `hash(left || right) >> 8` with no separator, and the note commitment and nullifier use
- * `hashWithSeparator`.
+ * is `hash(left || right) >> 8` with no separator, and the note owner, commitment and nullifier
+ * use `hashWithSeparator`.
  */
 export function bytesHashFamily(hash: BytesHash): HashFamily {
 	return {
 		note: {
-			noteCommitment: (pubkeyX, pubkeyY, secret) =>
-				hashWithSeparator(hash, [pubkeyX, pubkeyY, secret], DOM_SEP__NOTE_HASH),
+			owner: (privKey) => hashWithSeparator(hash, [privKey], DOM_SEP__NOTE_OWNER),
+			noteCommitment: (owner, secret) =>
+				hashWithSeparator(hash, [owner, secret], DOM_SEP__NOTE_HASH),
 			nullifier: (noteCommitment, index, privKey) =>
 				hashWithSeparator(hash, [noteCommitment, index, privKey], DOM_SEP__NOTE_NULLIFIER),
 		},

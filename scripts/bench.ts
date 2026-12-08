@@ -234,7 +234,7 @@ for (const circuit of CIRCUITS) {
 	const hashes = hashFamily(circuit, bbSync);
 
 	// A spend of the note at leaf 0.
-	const [transfer] = generateTestTransfers(1, bbSync, hashes.note, [toField(1)]);
+	const [transfer] = generateTestTransfers(1, hashes.note, [toField(1)]);
 	const tree = new MerkleTree(3, hashes.merkle);
 	tree.insert(transfer.note_commitment);
 	spends.push(

@@ -2,11 +2,12 @@
 //! (`types/src/hash.nr`). Each hash is the sha256 of fields written as 32 big-endian bytes,
 //! truncated to its first 31 bytes so that it fits in a field.
 //!
-//! The note commitment and nullifier put a 4-byte separator before their fields, as
-//! `accumulate_sha256_with_separator` does. The merkle node hash is Aztec's `sha_merkle_hash`,
-//! which has no separator, so a contract can compute it as
+//! The note owner, commitment and nullifier put a 4-byte separator before their fields, as
+//! `accumulate_sha256_with_separator` does; the commitment is exactly
+//! `accumulate_sha256_with_separator(DOM_SEP__NOTE_HASH, owner, secret)`. The merkle node hash is
+//! Aztec's `sha_merkle_hash`, which has no separator, so a contract can compute it as
 //! `uint256(sha256(abi.encodePacked(left, right))) >> 8`. Its 64-byte preimage cannot be read as
-//! the 100-byte preimage of a note commitment or nullifier.
+//! the 36-, 68- or 100-byte preimage of a note owner, commitment or nullifier.
 //!
 //! Compiling a circuit that uses this family prints `bug: Brillig function call isn't properly
 //! covered by a manual constraint` from inside noir-lang/sha256 (noir-lang/sha256#61). It is a
@@ -17,6 +18,7 @@ use crate::{
     bytes::{field_from_bytes_32_trunc, fields_to_be_bytes, separator_and_fields_to_be_bytes},
     DOM_SEP__NOTE_HASH,
     DOM_SEP__NOTE_NULLIFIER,
+    DOM_SEP__NOTE_OWNER,
 };
 use sha256::digest;
 
@@ -30,8 +32,12 @@ pub fn sha256_hash_with_separator<let N: u32>(inputs: [Field; N], separator: u32
     sha256_to_field(separator_and_fields_to_be_bytes(separator, inputs))
 }
 
-pub fn note_hash(pubkey_x: Field, pubkey_y: Field, secret: Field) -> Field {
-    sha256_hash_with_separator([pubkey_x, pubkey_y, secret], DOM_SEP__NOTE_HASH)
+pub fn note_owner(priv_key: Field) -> Field {
+    sha256_hash_with_separator([priv_key], DOM_SEP__NOTE_OWNER)
+}
+
+pub fn note_hash(owner: Field, secret: Field) -> Field {
+    sha256_hash_with_separator([owner, secret], DOM_SEP__NOTE_HASH)
 }
 
 pub fn note_nullifier(note_commitment: Field, index: Field, priv_key: Field) -> Field {

@@ -11,13 +11,21 @@ Basic Noir private proof of membership
 
 The Noir workspace in `circuits/` holds three circuits. Each proves that the prover knows the private key and secret of a note whose commitment is a leaf of a depth-3 merkle tree with a public root, and that the public nullifier was derived from that note. The recipient is a public input, so a proof cannot be reused to pay someone else.
 
-The circuits have the same inputs and outputs. They differ only in the hash function they use for the note commitment, the nullifier and the merkle tree:
+The circuits have the same inputs and outputs, and compute a note's owner, commitment and nullifier as:
+
+```
+owner      = H(DOM_SEP__NOTE_OWNER, priv_key)
+commitment = H(DOM_SEP__NOTE_HASH, owner, secret)
+nullifier  = H(DOM_SEP__NOTE_NULLIFIER, commitment, index, priv_key)
+```
+
+The owner is a hash of the private key rather than an elliptic-curve public key, so the circuits use no curve operations and rely only on their hash function `H`, which each circuit also uses for its merkle tree:
 
 - `poseidon2_tree` uses Poseidon2 and hashes the way [Aztec's protocol circuits](https://github.com/AztecProtocol/aztec-packages/tree/v6.1.0/noir-projects/fnd/noir-protocol-circuits) do.
 - `sha256_tree` uses sha256, following Aztec's sha256 helpers.
 - `keccak256_tree` uses Ethereum's keccak256 in the same way.
 
-Poseidon2 is much cheaper to prove, but it is a young design. sha256 and keccak256 have a longer record of cryptanalysis and are cheap on the EVM, so a contract can keep the note tree of `sha256_tree` or `keccak256_tree` itself. All three use the same proof system, UltraHonk with KZG commitments on BN254, which is not post-quantum.
+Poseidon2 is much cheaper to prove, but it is a young design. sha256 and keccak256 have a longer record of cryptanalysis and are cheap on the EVM, so a contract can keep the note tree of `sha256_tree` or `keccak256_tree` itself. All three use the same proof system, UltraHonk with KZG commitments on BN254, which is not post-quantum whatever the hash.
 
 ### Keeping the tree on-chain
 
@@ -50,21 +58,21 @@ Results:
 
 | Circuit | ACIR opcodes | UltraHonk gates | Proof size | Native prove (`bb prove -k`) | bb.js prove (WASM) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `poseidon2_tree` | 43 | 3,922 | 7,232 B | 47 ms | 51 ms |
-| `sha256_tree` | 5,976 | 48,710 | 8,768 B | 214 ms | 280 ms |
-| `keccak256_tree` | 5,764 | 95,291 | 9,152 B | 438 ms | 832 ms |
+| `poseidon2_tree` | 36 | 560 | 6,464 B | 33 ms | 31 ms |
+| `sha256_tree` | 5,582 | 51,708 | 8,768 B | 208 ms | 282 ms |
+| `keccak256_tree` | 5,339 | 111,424 | 9,152 B | 521 ms | 939 ms |
 
 ### Tree only (depth 32)
 
 | Node hash | ACIR opcodes | UltraHonk gates | Proof size | Native prove (`bb prove -k`) | bb.js prove (WASM) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `poseidon2` | 197 | 2,528 | 7,232 B | 52 ms | 52 ms |
-| `sha256` | 32,132 | 287,207 | 9,920 B | 863 ms | 1.34 s |
-| `keccak256` | 30,851 | 584,693 | 10,304 B | 2.30 s | 4.76 s |
+| `poseidon2` | 197 | 2,528 | 7,232 B | 50 ms | 51 ms |
+| `sha256` | 32,132 | 287,207 | 9,920 B | 849 ms | 1.28 s |
+| `keccak256` | 30,851 | 584,693 | 10,304 B | 2.28 s | 4.63 s |
 
 Repeated runs on this machine agree within 8%.
 
-sha256 and keccak256 cost far more than Poseidon2 to prove: about 9,000 gates per sha256 node hash and 18,000 per keccak256 node hash, against under 80 for Poseidon2. Proving a depth-32 sha256 path still takes just under a second natively. On the EVM the order flips: Poseidon2 has no precompile, while keccak256 is an opcode and sha256 a precompile. Proofs take 7 to 10 KB of calldata, growing with the circuit.
+sha256 and keccak256 cost far more than Poseidon2 to prove: about 9,000 gates per sha256 node hash and 18,000 per keccak256 node hash, against under 80 for Poseidon2. Proving a depth-32 sha256 path still takes just under a second natively. On the EVM the order flips: Poseidon2 has no precompile, while keccak256 is an opcode and sha256 a precompile. Proofs take 6 to 10 KB of calldata, growing with the circuit.
 
 ## Development
 
@@ -139,4 +147,4 @@ bb prove -b target/poseidon2_tree.json -w target/poseidon2_tree.gz -o target/evm
 bb write_solidity_verifier -k target/evm/vk -o target/evm/Verifier.sol -t evm
 ```
 
-With bb.js, pass `{ verifierTarget: 'evm' }` to `generateProof`, `getVerificationKey` and `getSolidityVerifier`. The verifier is tied to the circuit: whenever the circuit changes, generate a new one.
+With bb.js, pass `{ verifierTarget: 'evm' }` to `generateProof`, `getVerificationKey` and `getSolidityVerifier`. The verifier is tied to the circuit: whenever the circuit changes, generate a new one. Notes committed for an earlier version of a circuit, such as one that used a Grumpkin public key as the owner, can only be spent with that version's verifier.

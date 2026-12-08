@@ -1,8 +1,7 @@
 import { readFileSync } from "fs";
 import path from "path";
-import { BarretenbergSync, GRUMPKIN_G1_GENERATOR } from "@aztec-foundation/bb.js";
 import type { CompiledCircuit, InputMap } from "@noir-lang/noir_js";
-import { bytesToField, Field, fieldToBytes, randomField, toField } from "./fields.js";
+import { Field, randomField, toField } from "./fields.js";
 import type { NoteHasher } from "./hashers.js";
 import type { MerkleTree } from "./MerkleTree.js";
 
@@ -26,29 +25,19 @@ export interface Transfer {
 	nullifier: Field;
 }
 
-/** Matches `fixed_base_scalar_mul` in the circuits: priv_key * G on Grumpkin. */
-export function computePublicKey(api: BarretenbergSync, privKey: Field) {
-	const { point } = api.grumpkinMul({
-		point: GRUMPKIN_G1_GENERATOR,
-		scalar: fieldToBytes(privKey),
-	});
-	return { x: bytesToField(point.x), y: bytesToField(point.y) };
-}
-
 /**
  * Builds one note per transfer, where transfer `i` is meant for leaf `i` of the tree.
  * Pass `secrets` for reproducible notes; otherwise each secret is random.
  */
 export function generateTestTransfers(
 	numTransfers: number,
-	api: BarretenbergSync,
 	noteHasher: NoteHasher,
 	secrets: Field[] = []
 ): Transfer[] {
-	const pubkey = computePublicKey(api, TEST_PRIV_KEY);
+	const owner = noteHasher.owner(TEST_PRIV_KEY);
 	return Array.from({ length: numTransfers }, (_, i) => {
 		const secret = secrets[i] ?? randomField();
-		const note_commitment = noteHasher.noteCommitment(pubkey.x, pubkey.y, secret);
+		const note_commitment = noteHasher.noteCommitment(owner, secret);
 		const nullifier = noteHasher.nullifier(note_commitment, toField(i), TEST_PRIV_KEY);
 		return { sender_priv_key: TEST_PRIV_KEY, note_commitment, secret, nullifier };
 	});
