@@ -5,11 +5,11 @@
 // - tree-only circuits, generated under target/bench, that check a depth-32 merkle path
 //   with the same node hash and nothing else.
 //
-// For each circuit it reports the ACIR opcodes and UltraHonk gates (`bb gates`), and the median
-// time to prove with a verification key computed once beforehand, both with the native `bb` CLI
-// (`bb write_vk`, then `bb prove -k`) and with bb.js on its WASM backend. In Node, bb.js otherwise
-// runs the native `bb` it bundles, which is what the first timing already measures. Every proof is
-// verified once after timing.
+// For each circuit it reports the ACIR opcodes and UltraHonk gates (`bb gates`), the size of a
+// proof, and the median time to prove with a verification key computed once beforehand, both with
+// the native `bb` CLI (`bb write_vk`, then `bb prove -k`) and with bb.js on its WASM backend. In
+// Node, bb.js otherwise runs the native `bb` it bundles, which is what the first timing already
+// measures. Every proof is verified once after timing.
 //
 // Environment variables:
 //   BB          the bb binary to run (default: `bb` on PATH)
@@ -38,14 +38,15 @@ if (!Number.isInteger(RUNS) || RUNS < 1) {
 	throw new Error(`BENCH_RUNS must be a positive integer, not ${process.env.BENCH_RUNS}`);
 }
 const TREE_ONLY_DEPTH = 32;
-// The default target of both bb and bb.js, given explicitly so that both prove the same thing.
-const VERIFIER_TARGET = "noir-recursive";
+// The proofs that a Solidity verifier from `bb write_solidity_verifier` checks: zero-knowledge,
+// with a keccak256 transcript. `evm-no-zk` proofs would not hide the private key and secret.
+const VERIFIER_TARGET = "evm";
 const TARGET_ARGS = ["-t", VERIFIER_TARGET];
 // The proof settings bb.js uses for VERIFIER_TARGET. `measure` checks every bb.js proof with
 // bb.js's own `verifyProof`, which fails if these do not match.
 const BB_JS_SETTINGS = {
 	ipaAccumulation: false,
-	oracleHashType: "poseidon2",
+	oracleHashType: "keccak",
 	disableZk: false,
 	optimizedSolidityVerifier: false,
 };
@@ -65,7 +66,8 @@ interface Benchmark {
 	gates: number;
 }
 
-interface Timings {
+interface Measurement {
+	proofBytes: number;
 	nativeMs: number;
 	// A failure message instead of a time if bb.js could not prove the circuit.
 	bbJsMs: number | string;
@@ -142,7 +144,7 @@ function benchmark(
 	return { label, circuit, artifact, inputs, acirOpcodes: acir_opcodes, gates: circuit_size };
 }
 
-async function measure(benchmark: Benchmark, wasmApi: Barretenberg): Promise<Timings> {
+async function measure(benchmark: Benchmark, wasmApi: Barretenberg): Promise<Measurement> {
 	const dir = path.join(BENCH_DIR, "proofs", benchmark.label);
 	mkdirSync(dir, { recursive: true });
 	const { witness } = await new Noir(benchmark.circuit).execute(benchmark.inputs);
@@ -156,6 +158,7 @@ async function measure(benchmark: Benchmark, wasmApi: Barretenberg): Promise<Tim
 	);
 	const proofFiles = ["-p", path.join(dir, "proof"), "-i", path.join(dir, "public_inputs")];
 	run(BB, ["verify", "-k", vk, ...proofFiles, ...TARGET_ARGS]);
+	const proofBytes = readFileSync(path.join(dir, "proof")).length;
 
 	// `UltraHonkBackend.generateProof` passes no verification key, so bb.js would compute one on
 	// every proof. Like `bb prove -k`, prove with a key computed once instead, through the API that
@@ -181,10 +184,13 @@ async function measure(benchmark: Benchmark, wasmApi: Barretenberg): Promise<Tim
 		if (!(await backend.verifyProof(proofData, options))) {
 			throw new Error("proof did not verify");
 		}
+		if (proofData.proof.length !== proofBytes) {
+			throw new Error(`proof has ${proofData.proof.length} bytes, native bb's ${proofBytes}`);
+		}
 	} catch (e) {
 		bbJsMs = `failed: ${(e as Error).message.split("\n")[0]}`;
 	}
-	return { nativeMs, bbJsMs };
+	return { proofBytes, nativeMs, bbJsMs };
 }
 
 function formatTime(ms: number | string): string {
@@ -192,16 +198,16 @@ function formatTime(ms: number | string): string {
 	return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
-function table(title: string, firstColumn: string, rows: [Benchmark, Timings][]): string {
+function table(title: string, firstColumn: string, rows: [Benchmark, Measurement][]): string {
 	const count = (n: number) => n.toLocaleString("en-US");
 	return [
 		`### ${title}`,
 		"",
-		`| ${firstColumn} | ACIR opcodes | UltraHonk gates | Native prove (\`bb prove -k\`) | bb.js prove (WASM) |`,
-		"| --- | ---: | ---: | ---: | ---: |",
+		`| ${firstColumn} | ACIR opcodes | UltraHonk gates | Proof size | Native prove (\`bb prove -k\`) | bb.js prove (WASM) |`,
+		"| --- | ---: | ---: | ---: | ---: | ---: |",
 		...rows.map(
-			([b, t]) =>
-				`| \`${b.label}\` | ${count(b.acirOpcodes)} | ${count(b.gates)} | ${formatTime(t.nativeMs)} | ${formatTime(t.bbJsMs)} |`
+			([b, m]) =>
+				`| \`${b.label}\` | ${count(b.acirOpcodes)} | ${count(b.gates)} | ${count(m.proofBytes)} B | ${formatTime(m.nativeMs)} | ${formatTime(m.bbJsMs)} |`
 		),
 	].join("\n");
 }
@@ -261,9 +267,9 @@ const wasmApi = await Barretenberg.new({
 	threads: wasmThreads,
 	srsSize,
 });
-const results: [Benchmark, Timings][][] = [];
+const results: [Benchmark, Measurement][][] = [];
 for (const benchmarks of [spends, treeOnly]) {
-	const rows: [Benchmark, Timings][] = [];
+	const rows: [Benchmark, Measurement][] = [];
 	for (const b of benchmarks) {
 		console.error(`benchmarking ${b.label}...`);
 		rows.push([b, await measure(b, wasmApi)]);
