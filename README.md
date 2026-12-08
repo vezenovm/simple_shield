@@ -56,17 +56,19 @@ Results:
 
 | Circuit | ACIR opcodes | UltraHonk gates | Native prove (`bb prove -k`) | bb.js prove (WASM) |
 | --- | ---: | ---: | ---: | ---: |
-| `poseidon2_tree` | 43 | 3,922 | 62 ms | 70 ms |
-| `sha256_tree` | 5,976 | 48,710 | 251 ms | 358 ms |
-| `keccak256_tree` | 5,764 | 95,291 | 533 ms | 932 ms |
+| `poseidon2_tree` | 43 | 3,922 | 55 ms | 60 ms |
+| `sha256_tree` | 5,976 | 48,710 | 224 ms | 303 ms |
+| `keccak256_tree` | 5,764 | 95,291 | 479 ms | 872 ms |
 
 ### Tree only (depth 32)
 
 | Node hash | ACIR opcodes | UltraHonk gates | Native prove (`bb prove -k`) | bb.js prove (WASM) |
 | --- | ---: | ---: | ---: | ---: |
-| `poseidon2` | 197 | 2,528 | 68 ms | 70 ms |
-| `sha256` | 32,132 | 287,207 | 947 ms | 1.51 s |
-| `keccak256` | 30,851 | 584,693 | 2.62 s | 5.14 s |
+| `poseidon2` | 197 | 2,528 | 58 ms | 61 ms |
+| `sha256` | 32,132 | 287,207 | 853 ms | 1.29 s |
+| `keccak256` | 30,851 | 584,693 | 2.45 s | 5.00 s |
+
+Times vary by about 10% from run to run on this machine.
 
 sha256 and keccak256 cost far more than Poseidon2 to prove: about 9,000 gates per sha256 node hash (a 64-byte input takes two compression rounds once padded) and about 18,000 per keccak256 node hash (one permutation), against under 80 for Poseidon2. Proving a depth-32 sha256 path still takes about a second natively. On the EVM the order flips: Poseidon2 has no precompile, while hashing 64 bytes costs 42 gas with `KECCAK256` and 84 gas, plus the call, with the sha256 precompile.
 
