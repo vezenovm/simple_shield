@@ -54,6 +54,16 @@ export function generateTestTransfers(
 	});
 }
 
+/** `inputs` in the format of a `Prover.toml` file, which `nargo execute` reads. */
+export function toToml(inputs: InputMap): string {
+	const value = (v: unknown): string =>
+		Array.isArray(v) ? `[\n${v.map((x) => `  ${value(x)}`).join(",\n")}\n]` : `"${v}"`;
+	return Object.entries(inputs)
+		.map(([key, v]) => `${key} = ${value(v)}`)
+		.join("\n")
+		.concat("\n");
+}
+
 /** The circuit inputs that spend `transfer`, stored at leaf `index` of `tree`, to `recipient`. */
 export function circuitInputs(
 	transfer: Transfer,
