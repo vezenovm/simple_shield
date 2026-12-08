@@ -1,5 +1,7 @@
 [workspace]
 members = [
-    "mimc_tree",
-    "poseidon2_tree"
+    "shield",
+    "poseidon2_tree",
+    "sha256_tree",
+    "keccak256_tree"
 ]

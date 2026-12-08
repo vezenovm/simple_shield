@@ -5,23 +5,66 @@ Basic Noir private proof of membership
 
 - [Noir](https://noir-lang.org/docs/getting_started/quick_start) `nargo` 1.0.0, installed with `noirup -v 1.0.0`.
 - [Node.js](https://nodejs.org) 22.12 or later and [yarn](https://classic.yarnpkg.com/lang/en/docs/install/) 1.x for the TypeScript tests.
-- Optional: Barretenberg's `bb` 6.x CLI (`bbup -v 6.1.0`) to prove and verify from the command line. The TypeScript tests use [bb.js](https://www.npmjs.com/package/@aztec-foundation/bb.js), which ships its own Barretenberg.
+- Optional: Barretenberg's `bb` 6.x CLI (`bbup -v 6.1.0`) to prove and verify from the command line, and to run `yarn bench`. The TypeScript tests use [bb.js](https://www.npmjs.com/package/@aztec-foundation/bb.js), which ships its own Barretenberg.
 
 ## Circuits
 
-The Noir workspace in `circuits/` holds two circuits. Each proves that the prover knows the private key and secret of a note whose commitment is a leaf of a depth-3 merkle tree with a public root, and that the public nullifier was derived from that note. The recipient is a public input, so a proof cannot be reused to pay someone else.
+The Noir workspace in `circuits/` holds three circuits. Each proves that the prover knows the private key and secret of a note whose commitment is a leaf of a depth-3 merkle tree with a public root, and that the public nullifier was derived from that note. The recipient is a public input, so a proof cannot be reused to pay someone else.
 
-- `poseidon2_tree` hashes everything with Poseidon2: the note commitment, the nullifier and the merkle tree. The tree hashes its nodes the way Aztec's append-only trees do (`merkle_hash` and `root_from_sibling_path` in the `types` crate of [Aztec's protocol circuits](https://github.com/AztecProtocol/aztec-packages/tree/v6.1.0/noir-projects/fnd/noir-protocol-circuits)), and each hash takes its own domain separator. Its tests check the tree against reference roots from Aztec's own tests.
-- `mimc_tree` uses Pedersen for the note commitment and nullifier and MiMC for the merkle tree. MiMC is cheap to compute in Solidity, so the tree can be kept on-chain. `npx tsx scripts/compileHasher.ts` writes circomlib's MiMC7 contract to `build/Hasher.json`. The contract exposes the permutation `MiMCpe7(x, k)`, not the node hash itself: an on-chain tree computes the hash of `(left, right)` as `r = 0`, then `r = r + x + MiMCpe7(x, r)` for `x = left`, then `x = right` (mod the BN254 scalar field), which is circomlibjs's `multiHash`.
+The circuits have the same inputs and outputs. They differ only in the hash function they use for the note commitment, the nullifier and the merkle tree:
 
-Poseidon2 is a native gate in UltraHonk, while Pedersen needs large lookup tables, so the all-Poseidon2 circuit is much smaller:
+- `poseidon2_tree` uses Poseidon2 and hashes the way [Aztec's protocol circuits](https://github.com/AztecProtocol/aztec-packages/tree/v6.1.0/noir-projects/fnd/noir-protocol-circuits) do.
+- `sha256_tree` uses sha256, following Aztec's sha256 helpers.
+- `keccak256_tree` uses Ethereum's keccak256 in the same way.
 
-| Circuit | ACIR opcodes | UltraHonk gates |
-| --- | --- | --- |
-| `poseidon2_tree` | 43 | 3,922 |
-| `mimc_tree` | 2,256 | 28,680 |
+Poseidon2 is much cheaper to prove, but it is a young design. sha256 and keccak256 have a longer record of cryptanalysis and are cheap on the EVM, so a contract can keep the note tree of `sha256_tree` or `keccak256_tree` itself. All three use the same proof system, UltraHonk with KZG commitments on BN254, which is not post-quantum.
 
-Run `bb gates -b circuits/target/<circuit>.json` to see these numbers.
+### Keeping the tree on-chain
+
+A contract computes a tree node of `sha256_tree` or `keccak256_tree` from its children `left` and `right` (each a `uint256` or `bytes32`) as:
+
+```solidity
+uint256(sha256(abi.encodePacked(left, right))) >> 8    // sha256_tree
+uint256(keccak256(abi.encodePacked(left, right))) >> 8 // keccak256_tree
+```
+
+The shift makes the hash fit in a field element. The TypeScript tree (`utils/MerkleTree.ts`) fills empty leaves with `sha256("simple_shield")`, so a contract must use the same value to reproduce its roots.
+
+### Implementation
+
+The spend logic is in the `shield` library crate (`circuits/shield`). `shield::spend` takes the hash functions as arguments, and `shield::hashers` holds the three hash families. Each circuit is a `main` that calls `shield::spend` with one family.
+
+## Benchmarks
+
+`yarn bench` prints two tables: one for the depth-3 spend circuits, and one for circuits that only check a depth-32 merkle path with each node hash. For each circuit it reports the ACIR opcodes, the UltraHonk gates (from `bb gates`) and the median time to prove, both natively with `bb prove` and with bb.js on its WASM backend, which is what a browser runs. Both provers are given a verification key computed beforehand.
+
+It needs `nargo` and `bb` on `PATH`; set `BB` to pick another `bb` binary and `BENCH_RUNS` for the number of timed runs (5 by default). CI does not run it.
+
+Results:
+
+- Machine: Apple M4 Pro, 14 cores, 48 GiB, Darwin 24.6.0 (arm64)
+- nargo 1.0.0, native bb 6.1.0, bb.js 6.1.0 (WASM, 14 threads), Node v24.22.3
+- Median of 5 runs after a warm-up run; verifier target `noir-recursive`
+
+### Spend circuits (depth 3)
+
+| Circuit | ACIR opcodes | UltraHonk gates | Native prove (`bb prove -k`) | bb.js prove (WASM) |
+| --- | ---: | ---: | ---: | ---: |
+| `poseidon2_tree` | 43 | 3,922 | 54 ms | 60 ms |
+| `sha256_tree` | 5,976 | 48,710 | 217 ms | 284 ms |
+| `keccak256_tree` | 5,764 | 95,291 | 440 ms | 816 ms |
+
+### Tree only (depth 32)
+
+| Node hash | ACIR opcodes | UltraHonk gates | Native prove (`bb prove -k`) | bb.js prove (WASM) |
+| --- | ---: | ---: | ---: | ---: |
+| `poseidon2` | 197 | 2,528 | 58 ms | 60 ms |
+| `sha256` | 32,132 | 287,207 | 863 ms | 1.29 s |
+| `keccak256` | 30,851 | 584,693 | 2.30 s | 4.73 s |
+
+Repeated runs on this machine agree within 8%.
+
+sha256 and keccak256 cost far more than Poseidon2 to prove: about 9,000 gates per sha256 node hash and 18,000 per keccak256 node hash, against under 80 for Poseidon2. Proving a depth-32 sha256 path still takes just under a second natively. On the EVM the order flips: Poseidon2 has no precompile, while keccak256 is an opcode and sha256 a precompile.
 
 ## Development
 
@@ -38,7 +81,9 @@ nargo compile --workspace
 nargo test --workspace
 ```
 
-`nargo compile` writes each circuit's artifact to `circuits/target/<circuit>.json`. Each circuit's `Prover.toml` holds a valid spend of the first note of a tree, so `nargo execute --workspace` solves both circuits and writes their witnesses next to the artifacts. `yarn generate-prover-toml` regenerates these files from the TypeScript helpers.
+`nargo compile` writes each circuit's artifact to `circuits/target/<circuit>.json`. Each circuit's `Prover.toml` holds a valid spend of the first note of a tree, so `nargo execute --workspace` solves all three circuits and writes their witnesses next to the artifacts. `yarn generate-prover-toml` regenerates these files from the TypeScript helpers.
+
+Compiling `sha256_tree` prints a `bug: Brillig function call isn't properly covered by a manual constraint` warning from inside noir-lang/sha256 ([noir-lang/sha256#61](https://github.com/noir-lang/sha256/issues/61)). It is a false positive for these circuits.
 
 ### Proving with `bb`
 
@@ -76,6 +121,8 @@ const inputs = {
 ```
 
 `proof.publicInputs` lists the circuit's public inputs in the order it declares them (`recipient`, `note_root`, `nullifierHash`), followed by the returned recipient. The tests check that a proof stops verifying once any of them is changed.
+
+The tests run the same cases against all three circuits.
 
 Run all the TypeScript tests from the repository root with:
 

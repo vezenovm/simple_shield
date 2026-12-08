@@ -10,7 +10,8 @@
     "compile": "cd circuits && nargo compile --workspace",
     "test": "mocha",
     "typecheck": "tsc --noEmit",
-    "generate-prover-toml": "tsx scripts/generateProverToml.ts"
+    "generate-prover-toml": "tsx scripts/generateProverToml.ts",
+    "bench": "tsx scripts/bench.ts"
   },
   "repository": {
     "type": "git",
@@ -33,8 +34,8 @@
   },
   "dependencies": {
     "@aztec-foundation/bb.js": "6.1.0",
-    "@noir-lang/noir_js": "1.0.0",
-    "circomlibjs": "^0.1.7"
+    "@noble/hashes": "^2.5.0",
+    "@noir-lang/noir_js": "1.0.0"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

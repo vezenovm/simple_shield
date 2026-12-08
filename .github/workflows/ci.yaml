@@ -53,5 +53,10 @@ jobs:
       - name: Typecheck
         run: yarn typecheck
 
+      - name: Check that the Prover.toml files match the TypeScript helpers
+        run: |
+          yarn generate-prover-toml
+          git diff --exit-code -- circuits
+
       - name: Run tests
         run: yarn test
