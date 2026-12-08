@@ -87,7 +87,7 @@ nargo test --workspace
 
 `nargo compile` writes each circuit's artifact to `circuits/target/<circuit>.json`. Each circuit's `Prover.toml` holds a valid spend of the first note of a tree, so `nargo execute --workspace` solves all three circuits and writes their witnesses next to the artifacts. `yarn generate-prover-toml` regenerates these files from the TypeScript helpers.
 
-Compiling `sha256_tree` prints a `bug: Brillig function call isn't properly covered by a manual constraint` warning from inside noir-lang/sha256 ([noir-lang/sha256#61](https://github.com/noir-lang/sha256/issues/61)). It is a false positive for these circuits: their preimages have a fixed length, and the library checks every word of each message block against the bytes it was built from. The checker flags the call because the message's other bytes are inputs to it but take no part in those checks.
+Compiling `sha256_tree` prints a `bug: Brillig function call isn't properly covered by a manual constraint` warning from inside noir-lang/sha256 ([noir-lang/sha256#61](https://github.com/noir-lang/sha256/issues/61)). It is a false positive for these circuits. Their preimages have a fixed length, and for every message block, `build_msg_block` asserts each of the block's 16 words against the four message bytes it packs, so the unconstrained helper that builds the block cannot return anything else.
 
 ### Proving with `bb`
 
