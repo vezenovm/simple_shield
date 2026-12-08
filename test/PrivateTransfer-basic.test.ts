@@ -1,17 +1,16 @@
-import { readFileSync } from "fs";
-import path from "path";
-import { MerkleTree } from "../utils/MerkleTree";
-import {
-	generateHashPathInput,
-	generateTestTransfers,
-	Transfer,
-} from "../utils/test_helpers";
-import { BarretenbergSync, Fr, UltraPlonkBackend } from "@aztec/bb.js";
-import { CompiledCircuit, Noir } from "@noir-lang/noir_js";
-import { randomBytes } from "crypto";
-
+import { Barretenberg, BarretenbergSync, ProofData, UltraHonkBackend } from "@aztec-foundation/bb.js";
+import { InputMap, Noir } from "@noir-lang/noir_js";
 import { expect } from "chai";
-import { describe, it, before } from "mocha";
+import { randomField, toField } from "../utils/fields.js";
+import { poseidon2MerkleHasher, poseidon2NoteHasher } from "../utils/hashers.js";
+import { MerkleTree } from "../utils/MerkleTree.js";
+import {
+	circuitInputs,
+	generateTestTransfers,
+	loadCircuit,
+	PUBLIC_INPUT,
+	Transfer,
+} from "../utils/test_helpers.js";
 
 // Test wallet addresses
 const TEST_ADDRESSES = [
@@ -21,114 +20,94 @@ const TEST_ADDRESSES = [
 	"0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65", // extra recipient
 ];
 
-let recipient: string;
-let tree: MerkleTree;
-let note_root: string;
-let backend: UltraPlonkBackend;
-let transfers: Transfer[] = [];
+const circuit = loadCircuit("poseidon2_tree");
 
-const acir: CompiledCircuit = JSON.parse(
-	readFileSync(
-		path.resolve(
-			__dirname,
-			"../circuits/pedersen_tree/target/pedersen_tree.json"
-		)
-	).toString()
-);
+describe("poseidon2_tree: private transfer with a Poseidon2 merkle tree", () => {
+	const recipient = toField(TEST_ADDRESSES[1]);
+	let api: Barretenberg;
+	let bbSync: BarretenbergSync;
+	let backend: UltraHonkBackend;
+	let noir: Noir;
+	let tree: MerkleTree;
+	let transfers: Transfer[];
 
-before(async () => {
-	recipient = TEST_ADDRESSES[1];
-	backend = new UltraPlonkBackend(acir.bytecode);
+	before(async () => {
+		api = await Barretenberg.new();
+		bbSync = await BarretenbergSync.new();
+		backend = new UltraHonkBackend(circuit.bytecode, api);
+		noir = new Noir(circuit);
 
-	const barretenberg = await BarretenbergSync.new();
-	tree = new MerkleTree(3, barretenberg);
-
-	const test_transfers = generateTestTransfers(3, barretenberg);
-	transfers.push(...test_transfers);
-
-	tree.insert(transfers[0].note_commitment.toString().slice(2));
-	tree.insert(transfers[1].note_commitment.toString().slice(2));
-	tree.insert(transfers[2].note_commitment.toString().slice(2));
-	note_root = tree.root();
-});
-
-after(async () => {
-	await backend.destroy();
-});
-
-describe("Noir circuit verification", () => {
-	it("should verify proof for first merkle tree insert", async () => {
-		const merkleProof = tree.proof(0);
-		const note_hash_path = merkleProof.pathElements;
-
-		const abi = {
-			recipient: recipient,
-			priv_key: transfers[0].sender_priv_key.toString(),
-			note_root: `0x${note_root}`,
-			index: 0,
-			note_hash_path: generateHashPathInput(note_hash_path),
-			secret: transfers[0].secret.toString(),
-			nullifierHash: transfers[0].nullifier.toString(),
-		};
-
-		const { witness } = await new Noir(acir).execute(abi);
-		const proof = await backend.generateProof(witness);
-		const verified = await backend.verifyProof(proof);
-
-		expect(verified).to.be.true;
-
-		// Test that altered recipient fails verification
-		const fake_recipient = TEST_ADDRESSES[3];
-		proof.publicInputs[0] = fake_recipient;
-		const bad_recipient_verified = await backend.verifyProof(proof);
-		expect(bad_recipient_verified).to.be.false;
-
-		// Test that altered nullifier fails verification
-		const fake_nullifer_hash = Fr.fromBufferReduce(randomBytes(32));
-		proof.publicInputs[2] = fake_nullifer_hash.toString();
-		const bad_nullifier_verified = await backend.verifyProof(proof);
-		expect(bad_nullifier_verified).to.be.false;
+		tree = new MerkleTree(3, poseidon2MerkleHasher(bbSync));
+		transfers = generateTestTransfers(3, bbSync, poseidon2NoteHasher(bbSync));
+		for (const transfer of transfers) tree.insert(transfer.note_commitment);
 	});
 
-	it("should verify proof for second merkle tree insert", async () => {
-		const merkleProof = tree.proof(1);
-		const note_hash_path = merkleProof.pathElements;
-
-		const abi = {
-			recipient: recipient,
-			priv_key: transfers[1].sender_priv_key.toString(),
-			note_root: `0x${note_root}`,
-			index: 1,
-			note_hash_path: generateHashPathInput(note_hash_path),
-			secret: transfers[1].secret.toString(),
-			nullifierHash: transfers[1].nullifier.toString(),
-		};
-
-		const { witness } = await new Noir(acir).execute(abi);
-		const proof = await backend.generateProof(witness);
-		const verified = await backend.verifyProof(proof);
-
-		expect(verified).to.be.true;
+	after(async () => {
+		await api?.destroy();
+		bbSync?.destroy();
 	});
 
-	it("should verify proof for third merkle tree insert", async () => {
-		const merkleProof = tree.proof(2);
-		const note_hash_path = merkleProof.pathElements;
+	async function prove(index: number): Promise<ProofData> {
+		const inputs = circuitInputs(transfers[index], index, tree, recipient);
+		const { witness } = await noir.execute(inputs);
+		return backend.generateProof(witness);
+	}
 
-		const abi = {
-			recipient: recipient,
-			priv_key: transfers[2].sender_priv_key.toString(),
-			note_root: `0x${note_root}`,
-			index: 2,
-			note_hash_path: generateHashPathInput(note_hash_path),
-			secret: transfers[2].secret.toString(),
-			nullifierHash: transfers[2].nullifier.toString(),
+	for (const index of [0, 1, 2]) {
+		it(`should verify proof for merkle tree insert ${index}`, async () => {
+			const proof = await prove(index);
+			expect(proof.publicInputs[PUBLIC_INPUT.recipient]).to.equal(recipient);
+			expect(proof.publicInputs[PUBLIC_INPUT.note_root]).to.equal(tree.root());
+			expect(proof.publicInputs[PUBLIC_INPUT.nullifierHash]).to.equal(
+				transfers[index].nullifier
+			);
+			expect(proof.publicInputs[PUBLIC_INPUT.return]).to.equal(recipient);
+			expect(proof.publicInputs).to.have.length(4);
+			expect(await backend.verifyProof(proof)).to.be.true;
+		});
+	}
+
+	it("should fail verification when a public input is altered", async () => {
+		const proof = await prove(0);
+		const tampered = (index: number, value: string): ProofData => {
+			const publicInputs = [...proof.publicInputs];
+			publicInputs[index] = value;
+			return { proof: proof.proof, publicInputs };
 		};
 
-		const { witness } = await new Noir(acir).execute(abi);
-		const proof = await backend.generateProof(witness);
-		const verified = await backend.verifyProof(proof);
+		const fakeRecipient = toField(TEST_ADDRESSES[3]);
+		expect(await backend.verifyProof(tampered(PUBLIC_INPUT.recipient, fakeRecipient))).to.be
+			.false;
+		expect(await backend.verifyProof(tampered(PUBLIC_INPUT.return, fakeRecipient))).to.be
+			.false;
+		expect(await backend.verifyProof(tampered(PUBLIC_INPUT.nullifierHash, randomField()))).to
+			.be.false;
+		expect(await backend.verifyProof(tampered(PUBLIC_INPUT.note_root, randomField()))).to.be
+			.false;
+	});
 
-		expect(verified).to.be.true;
+	async function expectExecutionFailure(inputs: InputMap, message: string) {
+		let error: unknown;
+		try {
+			await noir.execute(inputs);
+		} catch (e) {
+			error = e;
+		}
+		expect(error, "execution should fail").to.be.instanceOf(Error);
+		expect((error as Error).message).to.equal(`Circuit execution failed: ${message}`);
+	}
+
+	it("should not produce a witness for a nullifier that does not match the note", async () => {
+		const inputs = circuitInputs(transfers[0], 0, tree, recipient);
+		inputs.nullifierHash = transfers[1].nullifier;
+		await expectExecutionFailure(inputs, "nullifier does not match the note");
+	});
+
+	it("should not produce a witness for a note that is not in the tree", async () => {
+		const [outsider] = generateTestTransfers(1, bbSync, poseidon2NoteHasher(bbSync));
+		await expectExecutionFailure(
+			circuitInputs(outsider, 0, tree, recipient),
+			"note is not in the tree"
+		);
 	});
 });

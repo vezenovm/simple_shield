@@ -1,69 +1,73 @@
-import { randomBytes } from "crypto";
-import { BarretenbergSync, Fr } from "@aztec/bb.js";
+import { readFileSync } from "fs";
+import path from "path";
+import { BarretenbergSync, GRUMPKIN_G1_GENERATOR } from "@aztec-foundation/bb.js";
+import type { CompiledCircuit, InputMap } from "@noir-lang/noir_js";
+import { bytesToField, Field, fieldToBytes, randomField, toField } from "./fields.js";
+import type { NoteHasher } from "./hashers.js";
+import type { MerkleTree } from "./MerkleTree.js";
 
-const toFixedHex = (number: number, pad0x: boolean, length = 32) => {
-	let hexString = number.toString(16).padStart(length * 2, "0");
-	return pad0x ? `0x` + hexString : hexString;
-};
+// Indices into a proof's public inputs: the circuits' `pub` parameters in declaration order,
+// followed by the returned recipient.
+export const PUBLIC_INPUT = { recipient: 0, note_root: 1, nullifierHash: 2, return: 3 };
 
-export function generateHashPathInput(hash_path: string[]) {
-	let hash_path_input = [];
-	for (var i = 0; i < hash_path.length; i++) {
-		hash_path_input.push(`0x${hash_path[i]}`);
-	}
-	return hash_path_input;
+/** Loads `circuits/target/<name>.json`, as written by `nargo compile` in the workspace. */
+export function loadCircuit(name: string): CompiledCircuit {
+	const artifact = path.resolve(import.meta.dirname, `../circuits/target/${name}.json`);
+	return JSON.parse(readFileSync(artifact, "utf8"));
 }
+
+// "alice"
+export const TEST_PRIV_KEY: Field = toField("0x616c696365");
 
 export interface Transfer {
-	sender_priv_key: Fr;
-	note_commitment: Fr;
-	secret: Fr;
-	nullifier: Fr;
+	sender_priv_key: Field;
+	note_commitment: Field;
+	secret: Field;
+	nullifier: Field;
 }
 
+/** Matches `fixed_base_scalar_mul` in the circuits: priv_key * G on Grumpkin. */
+export function computePublicKey(api: BarretenbergSync, privKey: Field) {
+	const { point } = api.grumpkinMul({
+		point: GRUMPKIN_G1_GENERATOR,
+		scalar: fieldToBytes(privKey),
+	});
+	return { x: bytesToField(point.x), y: bytesToField(point.y) };
+}
+
+/**
+ * Builds one note per transfer, where transfer `i` is meant for leaf `i` of the tree.
+ * Pass `secrets` for reproducible notes; otherwise each secret is random.
+ */
 export function generateTestTransfers(
-	num_transfers: number,
-	barretenberg: BarretenbergSync
-) {
-	let transfers = [];
-	for (var i = 0; i < num_transfers; i++) {
-		let sender_priv_key = Fr.fromBuffer(
-			Buffer.from(
-				"000000000000000000000000000000000000000000000000000000616c696365",
-				"hex"
-			)
-		);
-		let sender_public_key =
-			barretenberg.schnorrComputePublicKey(sender_priv_key);
-		let sender_pubkey_x = sender_public_key.x;
-		let sender_pubkey_y = sender_public_key.y;
+	numTransfers: number,
+	api: BarretenbergSync,
+	noteHasher: NoteHasher,
+	secrets: Field[] = []
+): Transfer[] {
+	const pubkey = computePublicKey(api, TEST_PRIV_KEY);
+	return Array.from({ length: numTransfers }, (_, i) => {
+		const secret = secrets[i] ?? randomField();
+		const note_commitment = noteHasher.noteCommitment(pubkey.x, pubkey.y, secret);
+		const nullifier = noteHasher.nullifier(note_commitment, toField(i), TEST_PRIV_KEY);
+		return { sender_priv_key: TEST_PRIV_KEY, note_commitment, secret, nullifier };
+	});
+}
 
-		const secret = Fr.fromBufferReduce(randomBytes(32));
-		// Constant secret that is used for testing
-		// const secret = Buffer.from("1929ea3ab8d9106a899386883d9428f8256cfedb3c4f6b66bf4aa4d28a79988f", "hex");
-
-		// Pedersen is declared globally
-		let note_commitment = barretenberg.pedersenHash(
-			[sender_pubkey_x, sender_pubkey_y, secret],
-			0
-		);
-
-		let nullifier = barretenberg.pedersenHash(
-			[
-				note_commitment,
-				Fr.fromBuffer(Buffer.from(toFixedHex(i, false), "hex")),
-				sender_priv_key,
-			],
-			0
-		);
-
-		let transfer: Transfer = {
-			sender_priv_key: sender_priv_key,
-			note_commitment: note_commitment,
-			secret: secret,
-			nullifier: nullifier,
-		};
-		transfers.push(transfer);
-	}
-	return transfers;
+/** The circuit inputs that spend `transfer`, stored at leaf `index` of `tree`, to `recipient`. */
+export function circuitInputs(
+	transfer: Transfer,
+	index: number,
+	tree: MerkleTree,
+	recipient: Field
+): InputMap {
+	return {
+		recipient,
+		priv_key: transfer.sender_priv_key,
+		note_root: tree.root(),
+		index,
+		note_hash_path: tree.proof(index).pathElements,
+		secret: transfer.secret,
+		nullifierHash: transfer.nullifier,
+	};
 }

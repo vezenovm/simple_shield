@@ -1,18 +1,17 @@
-import path from 'path';
-import { writeFileSync } from 'fs';
-// @ts-ignore -- no types
-import { mimc7Contract as mimcContract } from 'circomlibjs';
+import { mkdirSync, writeFileSync } from "fs";
+import path from "path";
+import { mimc7Contract as mimcContract } from "circomlibjs";
 
-const outputPath = path.join(__dirname, '..', 'build', 'Hasher.json')
+// Writes the MiMC7 hasher contract that mirrors circuits/mimc_tree's merkle hash, for use
+// by an on-chain merkle tree.
+const outputDir = path.join(import.meta.dirname, "..", "build");
 
-function main() {
-  const contract = {
-    contractName: 'Hasher',
-    abi: mimcContract.abi,
-    bytecode: mimcContract.createCode('mimc', 91),
-  }
-
-  writeFileSync(outputPath, JSON.stringify(contract))
-}
-
-main()
+mkdirSync(outputDir, { recursive: true });
+writeFileSync(
+	path.join(outputDir, "Hasher.json"),
+	JSON.stringify({
+		contractName: "Hasher",
+		abi: mimcContract.abi,
+		bytecode: mimcContract.createCode("mimc", 91),
+	})
+);

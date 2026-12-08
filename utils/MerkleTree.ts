@@ -1,96 +1,37 @@
-import { BarretenbergSync, Fr } from "@aztec/bb.js";
+import type { Field } from "./fields.js";
+import type { MerkleHasher } from "./hashers.js";
 
-export function pedersenLeftRight(
-	barretenberg: BarretenbergSync,
-	left: string,
-	right: string
-): string {
-	let leftBuffer = Fr.fromString(left);
-	let rightBuffer = Fr.fromString(right);
-	let hashRes = barretenberg.pedersenHash([leftBuffer, rightBuffer], 0);
-	return hashRes.toString().slice(2);
+// sha256("simple_shield")
+export const DEFAULT_ZERO_VALUE: Field =
+	"0x18d85f3de6dcd78b6ffbf5d8374433a5528d8e3bf2100df0b7bb43a4c59ebd63";
+
+export interface MerkleProof {
+	root: Field;
+	pathElements: Field[];
+	pathIndices: number[];
+	leaf: Field;
 }
 
-export interface IMerkleTree {
-	root: () => string;
-	proof: (index: number) => {
-		root: string;
-		pathElements: string[];
-		pathIndices: number[];
-		leaf: string;
-	};
-	insert: (leaf: string) => void;
-}
-
-export class MerkleTree implements IMerkleTree {
-	readonly zeroValue =
-		"18d85f3de6dcd78b6ffbf5d8374433a5528d8e3bf2100df0b7bb43a4c59ebd63"; // sha256("simple_shield")
-	levels: number;
-	hashLeftRight: (
-		barretenberg: BarretenbergSync,
-		left: string,
-		right: string
-	) => string;
-	storage: Map<string, string>;
-	zeros: string[];
-	totalLeaves: number;
-	barretenberg: BarretenbergSync;
+/** An append-only merkle tree of fixed depth, generic over its node hash. */
+export class MerkleTree {
+	readonly levels: number;
+	readonly hashLeftRight: MerkleHasher;
+	readonly zeros: Field[];
+	private storage = new Map<string, Field>();
+	totalLeaves = 0;
 
 	constructor(
 		levels: number,
-		barretenberg: BarretenbergSync,
-		defaultLeaves: string[] = [],
-		hashLeftRight = pedersenLeftRight
+		hashLeftRight: MerkleHasher,
+		zeroValue: Field = DEFAULT_ZERO_VALUE
 	) {
 		this.levels = levels;
 		this.hashLeftRight = hashLeftRight;
-		this.storage = new Map();
-		this.zeros = [];
-		this.totalLeaves = 0;
-		this.barretenberg = barretenberg;
 
-		// build zeros depends on tree levels
-		let currentZero = this.zeroValue;
-		this.zeros.push(currentZero);
+		// zeros[i] is the root of an empty subtree of height i
+		this.zeros = [zeroValue];
 		for (let i = 0; i < levels; i++) {
-			currentZero = this.hashLeftRight(
-				barretenberg,
-				currentZero,
-				currentZero
-			);
-			this.zeros.push(currentZero);
-		}
-
-		if (defaultLeaves.length > 0) {
-			this.totalLeaves = defaultLeaves.length;
-
-			// store leaves with key value pair
-			let level = 0;
-			defaultLeaves.forEach((leaf, index) => {
-				this.storage.set(MerkleTree.indexToKey(level, index), leaf);
-			});
-
-			// build tree with initial leaves
-			level++;
-			let numberOfNodesInLevel = Math.ceil(this.totalLeaves / 2);
-			for (level; level <= this.levels; level++) {
-				for (let i = 0; i < numberOfNodesInLevel; i++) {
-					const leftKey = MerkleTree.indexToKey(level - 1, 2 * i);
-					const rightKey = MerkleTree.indexToKey(
-						level - 1,
-						2 * i + 1
-					);
-
-					const left = this.storage.get(leftKey);
-					const right =
-						this.storage.get(rightKey) || this.zeros[level - 1];
-					if (!left) throw new Error("leftKey not found");
-
-					const node = this.hashLeftRight(barretenberg, left, right);
-					this.storage.set(MerkleTree.indexToKey(level, i), node);
-				}
-				numberOfNodesInLevel = Math.ceil(numberOfNodesInLevel / 2);
-			}
+			this.zeros.push(hashLeftRight(this.zeros[i], this.zeros[i]));
 		}
 	}
 
@@ -98,126 +39,69 @@ export class MerkleTree implements IMerkleTree {
 		return `${level}-${index}`;
 	}
 
-	getIndex(leaf: string): number {
-		for (const [key, value] of this.storage) {
-			if (value === leaf) {
-				return Number(key.split("-")[1]);
-			}
-		}
-		return -1;
-	}
-
-	root(): string {
+	root(): Field {
 		return (
-			this.storage.get(MerkleTree.indexToKey(this.levels, 0)) ||
+			this.storage.get(MerkleTree.indexToKey(this.levels, 0)) ??
 			this.zeros[this.levels]
 		);
 	}
 
-	proof(indexOfLeaf: number) {
-		let pathElements: string[] = [];
-		let pathIndices: number[] = [];
-
+	proof(indexOfLeaf: number): MerkleProof {
 		const leaf = this.storage.get(MerkleTree.indexToKey(0, indexOfLeaf));
-		if (!leaf) throw new Error("leaf not found");
+		if (leaf === undefined) throw new Error("leaf not found");
 
-		// store sibling into pathElements and target's indices into pathIndices
-		const handleIndex = (
-			level: number,
-			currentIndex: number,
-			siblingIndex: number
-		) => {
-			const siblingValue =
-				this.storage.get(MerkleTree.indexToKey(level, siblingIndex)) ||
-				this.zeros[level];
-			pathElements.push(siblingValue);
+		const pathElements: Field[] = [];
+		const pathIndices: number[] = [];
+		this.traverse(indexOfLeaf, (level, currentIndex, siblingIndex) => {
+			pathElements.push(this.nodeOrZero(level, siblingIndex));
 			pathIndices.push(currentIndex % 2);
-		};
+		});
 
-		this.traverse(indexOfLeaf, handleIndex);
-
-		return {
-			root: this.root(),
-			pathElements,
-			pathIndices,
-			leaf: leaf,
-		};
+		return { root: this.root(), pathElements, pathIndices, leaf };
 	}
 
-	insert(leaf: string) {
-		const index = this.totalLeaves;
-		this.update(index, leaf, true);
+	insert(leaf: Field) {
+		this.update(this.totalLeaves, leaf, true);
 		this.totalLeaves++;
 	}
 
-	update(index: number, newLeaf: string, isInsert: boolean = false) {
-		if (!isInsert && index >= this.totalLeaves) {
+	update(index: number, newLeaf: Field, isInsert: boolean = false) {
+		if (!Number.isInteger(index) || index < 0 || index >= 2 ** this.levels) {
+			throw new Error(`index ${index} is outside a tree of depth ${this.levels}`);
+		} else if (!isInsert && index >= this.totalLeaves) {
 			throw Error("Use insert method for new elements.");
 		} else if (isInsert && index < this.totalLeaves) {
 			throw Error("Use update method for existing elements.");
 		}
 
-		let keyValueToStore: { key: string; value: string }[] = [];
-		let currentElement: string = newLeaf;
-
-		const handleIndex = (
-			level: number,
-			currentIndex: number,
-			siblingIndex: number
-		) => {
-			const siblingElement =
-				this.storage.get(MerkleTree.indexToKey(level, siblingIndex)) ||
-				this.zeros[level];
-
-			let left: string;
-			let right: string;
-			if (currentIndex % 2 === 0) {
-				left = currentElement;
-				right = siblingElement;
-			} else {
-				left = siblingElement;
-				right = currentElement;
-			}
-
-			keyValueToStore.push({
-				key: MerkleTree.indexToKey(level, currentIndex),
-				value: currentElement,
-			});
-			currentElement = this.hashLeftRight(this.barretenberg, left, right);
-		};
-
-		this.traverse(index, handleIndex);
-
-		// push root to the end
-		keyValueToStore.push({
-			key: MerkleTree.indexToKey(this.levels, 0),
-			value: currentElement,
+		const updates: [string, Field][] = [];
+		let current = newLeaf;
+		this.traverse(index, (level, currentIndex, siblingIndex) => {
+			updates.push([MerkleTree.indexToKey(level, currentIndex), current]);
+			const sibling = this.nodeOrZero(level, siblingIndex);
+			current =
+				currentIndex % 2 === 0
+					? this.hashLeftRight(current, sibling)
+					: this.hashLeftRight(sibling, current);
 		});
+		updates.push([MerkleTree.indexToKey(this.levels, 0), current]);
 
-		keyValueToStore.forEach((o) => {
-			this.storage.set(o.key, o.value);
-		});
+		for (const [key, value] of updates) this.storage.set(key, value);
+	}
+
+	private nodeOrZero(level: number, index: number): Field {
+		return this.storage.get(MerkleTree.indexToKey(level, index)) ?? this.zeros[level];
 	}
 
 	// traverse from leaf to root with handler for target node and sibling node
 	private traverse(
 		indexOfLeaf: number,
-		handler: (
-			level: number,
-			currentIndex: number,
-			siblingIndex: number
-		) => void
+		handler: (level: number, currentIndex: number, siblingIndex: number) => void
 	) {
 		let currentIndex = indexOfLeaf;
-		for (let i = 0; i < this.levels; i++) {
-			let siblingIndex;
-			if (currentIndex % 2 === 0) {
-				siblingIndex = currentIndex + 1;
-			} else {
-				siblingIndex = currentIndex - 1;
-			}
-
-			handler(i, currentIndex, siblingIndex);
+		for (let level = 0; level < this.levels; level++) {
+			const siblingIndex = currentIndex % 2 === 0 ? currentIndex + 1 : currentIndex - 1;
+			handler(level, currentIndex, siblingIndex);
 			currentIndex = Math.floor(currentIndex / 2);
 		}
 	}
