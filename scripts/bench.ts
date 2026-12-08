@@ -9,7 +9,7 @@
 // proof, and the median time to prove with a verification key computed once beforehand, both with
 // the native `bb` CLI (`bb write_vk`, then `bb prove -k`) and with bb.js on its WASM backend. In
 // Node, bb.js otherwise runs the native `bb` it bundles, which is what the first timing already
-// measures. Every proof is verified once after timing.
+// measures. After timing, one proof from each prover is verified.
 //
 // Environment variables:
 //   BB          the bb binary to run (default: `bb` on PATH)
@@ -42,8 +42,8 @@ const TREE_ONLY_DEPTH = 32;
 // with a keccak256 transcript. `evm-no-zk` proofs would not hide the private key and secret.
 const VERIFIER_TARGET = "evm";
 const TARGET_ARGS = ["-t", VERIFIER_TARGET];
-// The proof settings bb.js uses for VERIFIER_TARGET. `measure` checks every bb.js proof with
-// bb.js's own `verifyProof`, which fails if these do not match.
+// The proof settings bb.js uses for VERIFIER_TARGET. `measure` checks a bb.js proof made with them
+// against bb.js's own `verifyProof` for VERIFIER_TARGET, which fails if they do not match.
 const BB_JS_SETTINGS = {
 	ipaAccumulation: false,
 	oracleHashType: "keccak",
