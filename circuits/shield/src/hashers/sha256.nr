@@ -7,6 +7,12 @@
 //! which has no separator, so a contract can compute it as
 //! `uint256(sha256(abi.encodePacked(left, right))) >> 8`. Its 64-byte preimage cannot be read as
 //! the 100-byte preimage of a note commitment or nullifier.
+//!
+//! Compiling a circuit that uses this family prints `bug: Brillig function call isn't properly
+//! covered by a manual constraint` from inside noir-lang/sha256 (noir-lang/sha256#61). It is a
+//! false positive here. Every preimage has a fixed length, and for every message block,
+//! `build_msg_block` asserts each of the block's 16 words against the four message bytes it
+//! packs, so the unconstrained helper that builds the block cannot return anything else.
 use crate::{
     bytes::{field_from_bytes_32_trunc, fields_to_be_bytes, separator_and_fields_to_be_bytes},
     DOM_SEP__NOTE_HASH,
