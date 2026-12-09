@@ -44,7 +44,7 @@ The spend logic is in the `shield` library crate (`circuits/shield`). `shield::s
 
 ## Benchmarks
 
-`yarn bench` prints two tables: one for the depth-3 spend circuits, and one for circuits that only check a depth-32 merkle path with each node hash. For each circuit it reports the ACIR opcodes, the UltraHonk gates (from `bb gates`) and the median time to prove, both natively with `bb prove` and with bb.js on its WASM backend, which is what a browser runs. Both provers are given a verification key computed beforehand.
+`yarn bench` prints two tables: one for the depth-3 spend circuits, and one for circuits that only check a depth-32 merkle path with each node hash. For each circuit it reports the ACIR opcodes, the UltraHonk gates (from `bb gates`), the proof size and the median time to prove, both natively with `bb prove` and with bb.js on its WASM backend, which is what a browser runs. Both provers are given a verification key computed beforehand. The proofs are for the `evm` verifier target, the one a [Solidity verifier](#solidity-verifier) checks.
 
 It needs `nargo` and `bb` on `PATH`; set `BB` to pick another `bb` binary and `BENCH_RUNS` for the number of timed runs (5 by default). CI does not run it.
 
@@ -52,27 +52,27 @@ Results:
 
 - Machine: Apple M4 Pro, 14 cores, 48 GiB, Darwin 24.6.0 (arm64)
 - nargo 1.0.0, native bb 6.1.0, bb.js 6.1.0 (WASM, 14 threads), Node v24.22.3
-- Median of 5 runs after a warm-up run; verifier target `noir-recursive`
+- Median of 5 runs after a warm-up run; verifier target `evm`
 
 ### Spend circuits (depth 3)
 
-| Circuit | ACIR opcodes | UltraHonk gates | Native prove (`bb prove -k`) | bb.js prove (WASM) |
-| --- | ---: | ---: | ---: | ---: |
-| `poseidon2_tree` | 36 | 560 | 42 ms | 42 ms |
-| `sha256_tree` | 5,582 | 51,708 | 212 ms | 285 ms |
-| `keccak256_tree` | 5,339 | 111,424 | 504 ms | 934 ms |
+| Circuit | ACIR opcodes | UltraHonk gates | Proof size | Native prove (`bb prove -k`) | bb.js prove (WASM) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `poseidon2_tree` | 36 | 560 | 6,464 B | 33 ms | 31 ms |
+| `sha256_tree` | 5,582 | 51,708 | 8,768 B | 208 ms | 282 ms |
+| `keccak256_tree` | 5,339 | 111,424 | 9,152 B | 521 ms | 939 ms |
 
 ### Tree only (depth 32)
 
-| Node hash | ACIR opcodes | UltraHonk gates | Native prove (`bb prove -k`) | bb.js prove (WASM) |
-| --- | ---: | ---: | ---: | ---: |
-| `poseidon2` | 197 | 2,528 | 58 ms | 61 ms |
-| `sha256` | 32,132 | 287,207 | 859 ms | 1.30 s |
-| `keccak256` | 30,851 | 584,693 | 2.31 s | 4.66 s |
+| Node hash | ACIR opcodes | UltraHonk gates | Proof size | Native prove (`bb prove -k`) | bb.js prove (WASM) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `poseidon2` | 197 | 2,528 | 7,232 B | 50 ms | 51 ms |
+| `sha256` | 32,132 | 287,207 | 9,920 B | 849 ms | 1.28 s |
+| `keccak256` | 30,851 | 584,693 | 10,304 B | 2.28 s | 4.63 s |
 
 Repeated runs on this machine agree within 8%.
 
-sha256 and keccak256 cost far more than Poseidon2 to prove: about 9,000 gates per sha256 node hash and 18,000 per keccak256 node hash, against under 80 for Poseidon2. Proving a depth-32 sha256 path still takes just under a second natively. On the EVM the order flips: Poseidon2 has no precompile, while keccak256 is an opcode and sha256 a precompile.
+sha256 and keccak256 cost far more than Poseidon2 to prove: about 9,000 gates per sha256 node hash and 18,000 per keccak256 node hash, against under 80 for Poseidon2. Proving a depth-32 sha256 path still takes just under a second natively. On the EVM the order flips: Poseidon2 has no precompile, while keccak256 is an opcode and sha256 a precompile. Proofs take 6 to 10 KB of calldata, growing with the circuit.
 
 ## Development
 
